@@ -1,0 +1,46 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // A signed-in user is admin when a document named after their user UID exists in "admins".
+    // Add that document by hand in the Firebase console (see README); nobody can create it from the app.
+    function isAdmin() {
+      return request.auth != null
+        && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
+    match /admins/{uid} {
+      allow read, write: if false;
+    }
+
+    match /products/{id} {
+      allow read: if true;
+      allow write: if isAdmin()
+        && request.resource.data.name is string && request.resource.data.name.size() >= 1 && request.resource.data.name.size() <= 100
+        && request.resource.data.price is number && request.resource.data.price >= 0
+        && request.resource.data.available is bool;
+    }
+
+    match /orders/{id} {
+      // Anyone with the link can place an order, but only in this exact shape.
+      // shortcut: prices/total come from the customer's browser and are not checked against products;
+      // the admin confirms every order by phone. Move order creation to a Cloud Function if that stops being enough.
+      allow create: if request.resource.data.keys().hasOnly(
+            ['customerName', 'phone', 'address', 'note', 'items', 'total', 'status', 'createdAt'])
+        && request.resource.data.customerName is string && request.resource.data.customerName.size() >= 1 && request.resource.data.customerName.size() <= 100
+        && request.resource.data.phone is string && request.resource.data.phone.size() >= 7 && request.resource.data.phone.size() <= 20
+        && request.resource.data.address is string && request.resource.data.address.size() >= 1 && request.resource.data.address.size() <= 500
+        && request.resource.data.note is string && request.resource.data.note.size() <= 500
+        && request.resource.data.items is list && request.resource.data.items.size() >= 1 && request.resource.data.items.size() <= 50
+        && request.resource.data.total is number && request.resource.data.total >= 0
+        && request.resource.data.status == 'new'
+        && request.resource.data.createdAt == request.time;
+
+      allow read: if isAdmin();
+      allow update: if isAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+        && request.resource.data.status in ['new', 'confirmed', 'delivered', 'cancelled'];
+      allow delete: if false;
+    }
+  }
+}
